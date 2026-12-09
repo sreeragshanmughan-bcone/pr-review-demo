@@ -1,13 +1,14 @@
 """AI PR reviewer: sends the PR diff to Claude and posts the verdict as a PR comment.
 
-Uses only the Python standard library. Expects these environment variables:
-  ANTHROPIC_API_KEY, GITHUB_TOKEN, GITHUB_REPOSITORY, PR_NUMBER
+Uses only the Python standard library. Runs the Claude Code CLI (authenticated with CLAUDE_CODE_OAUTH_TOKEN) to do the
+review. Expects these environment variables:
+  CLAUDE_CODE_OAUTH_TOKEN, GITHUB_TOKEN, GITHUB_REPOSITORY, PR_NUMBER
 """
 import json
 import os
+import subprocess
 import urllib.request
 
-MODEL = "claude-sonnet-5-5"
 MAX_DIFF_CHARS = 60000
 
 PROMPT = """You are a code reviewer. Review the following pull request diff.
@@ -47,20 +48,13 @@ def main():
     else:
         truncated = len(diff) > MAX_DIFF_CHARS
         diff = diff[:MAX_DIFF_CHARS]
-        result = call_json(
-            "https://api.anthropic.com/v1/messages",
-            {
-                "model": MODEL,
-                "max_tokens": 1024,
-                "messages": [{"role": "user", "content": PROMPT.format(diff=diff)}],
-            },
-            {
-                "x-api-key": os.environ["ANTHROPIC_API_KEY"],
-                "anthropic-version": "2023-06-01",
-                "content-type": "application/json",
-            },
+        proc = subprocess.run(
+            ["claude", "-p", PROMPT.format(diff=diff)],
+            capture_output=True, text=True, encoding="utf-8",
         )
-        review = "".join(b["text"] for b in result["content"] if b["type"] == "text")
+        if proc.returncode != 0:
+            raise SystemExit(f"claude CLI failed: {proc.stderr or proc.stdout}")
+        review = proc.stdout.strip()
         icon = "❌" if "NOT APPROVED" in review.upper() else "✅"
         note = "\n\n_Diff was truncated for review._" if truncated else ""
         body = f"## 🤖 AI Review {icon}\n\n{review}{note}"
